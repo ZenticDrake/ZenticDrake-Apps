@@ -309,8 +309,8 @@
       <!-- Empty State -->
       <div id="emptyState" class="text-center py-16 bg-zd-surface/40 rounded-2xl border border-zd-border/60">
         <i class="fa-solid fa-dragon text-4xl text-zd-cyan/60 mb-3"></i>
-        <h3 id="emptyStateTitle" class="text-lg font-semibold text-white">Próximamente nuevas aplicaciones</h3>
-        <p id="emptyStateDesc" class="text-sm text-zd-muted mt-1 max-w-md mx-auto">Aún no hay aplicaciones publicadas en esta sección. Muy pronto estarán disponibles las primeras versiones oficiales desde GitHub.</p>
+        <h3 id="emptyStateTitle" class="text-lg font-semibold text-white">Cargando aplicaciones desde GitHub...</h3>
+        <p id="emptyStateDesc" class="text-sm text-zd-muted mt-1 max-w-md mx-auto">Conectando con los releases oficiales de ZenticDrake-Apps.</p>
       </div>
 
     </div>
@@ -493,6 +493,12 @@
         </div>
       </div>
 
+      <!-- Direct Fallback Link -->
+      <a id="dlDirectLink" href="#" target="_blank" rel="noopener noreferrer" class="hidden inline-flex items-center justify-center gap-2 w-full py-2.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-zd-cyan to-zd-blue text-zd-bg hover:shadow-cyan-glow transition-all">
+        <i class="fa-solid fa-arrow-up-right-from-square"></i>
+        <span>Si no inicia, toca aquí para descargar</span>
+      </a>
+
       <!-- SHA-256 Badge -->
       <div id="dlHashBox" class="hidden p-3 rounded-xl bg-zd-bg border border-zd-border/80 text-left">
         <div class="flex items-center justify-between text-[11px] text-emerald-400 font-medium mb-1">
@@ -516,29 +522,11 @@
 
   <!-- ==================== JAVASCRIPT LOGIC ==================== -->
   <script>
-    /**
-     * CATÁLOGO DE APLICACIONES DE ZENTICDRAKE (GITHUB RELEASES)
-     * Para publicar una aplicación nueva, agrega un objeto dentro de `apps` siguiendo este formato:
-     * {
-     *   id: 'mi-app',
-     *   title: 'Nombre de la App',
-     *   version: 'v1.0.0',
-     *   category: 'Móvil', // 'Móvil' | 'Web' | 'Desktop'
-     *   platform: 'Android APK',
-     *   size: '12.5 MB',
-     *   rating: '5.0',
-     *   icon: 'fa-mobile-screen-button',
-     *   accent: 'from-cyan-400 to-blue-600',
-     *   downloadUrl: 'https://github.com/usuario/repo/releases/download/v1.0.0/app.apk',
-     *   sha256: '', // Opcional: hash SHA-256 real del archivo
-     *   shortDesc: 'Descripción breve de la aplicación.',
-     *   fullDesc: 'Descripción completa para la ventana de detalles.',
-     *   features: ['Característica 1', 'Característica 2'],
-     *   requirements: 'Android 8.0 o superior',
-     *   changelog: 'v1.0.0: Lanzamiento inicial.'
-     * }
-     */
-    const apps = [];
+    const GITHUB_OWNER = 'ZenticDrake';
+    const GITHUB_REPO = 'ZenticDrake-Apps';
+    let apps = [];
+    let isLoadingReleases = true;
+    let loadError = false;
 
     let currentCategory = 'Todas';
     let currentHash = '';
@@ -548,7 +536,81 @@
       document.getElementById('currentYear').textContent = new Date().getFullYear();
       renderApps();
       updateStats();
+      loadGitHubReleases();
     });
+
+    async function loadGitHubReleases() {
+      isLoadingReleases = true;
+      loadError = false;
+      renderApps();
+
+      try {
+        const res = await fetch(`https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases`, {
+          headers: {
+            'Accept': 'application/vnd.github+json'
+          }
+        });
+
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+        const releases = await res.json();
+        apps = releases
+          .filter(rel => !rel.draft && Array.isArray(rel.assets) && rel.assets.length > 0)
+          .map(rel => {
+            const apkAsset = rel.assets.find(a => a.name.toLowerCase().endsWith('.apk'));
+            const mainAsset = apkAsset || rel.assets[0];
+            const sizeMB = (mainAsset.size / (1024 * 1024)).toFixed(1) + ' MB';
+            const lowerName = mainAsset.name.toLowerCase();
+
+            let category = 'Web';
+            let platform = 'Archivo de Release';
+            let icon = 'fa-file-zipper';
+
+            if (lowerName.endsWith('.apk')) {
+              category = 'Móvil';
+              platform = 'Android APK';
+              icon = 'fa-mobile-screen-button';
+            } else if (lowerName.endsWith('.exe') || lowerName.endsWith('.msi') || lowerName.endsWith('.deb') || lowerName.endsWith('.appimage')) {
+              category = 'Desktop';
+              platform = 'Desktop App';
+              icon = 'fa-desktop';
+            }
+
+            const cleanBody = (rel.body || '').trim();
+            const firstLine = cleanBody ? cleanBody.split('\n')[0].replace(/^[#>*-\s]+/, '') : `Archivo oficial: ${mainAsset.name}`;
+
+            return {
+              id: String(rel.id),
+              title: rel.name || rel.tag_name,
+              version: rel.tag_name,
+              category,
+              platform,
+              size: sizeMB,
+              rating: '5.0',
+              icon,
+              accent: 'from-cyan-400 to-blue-600',
+              downloadUrl: mainAsset.browser_download_url,
+              sha256: mainAsset.digest ? mainAsset.digest.replace(/^sha256:/i, '') : '',
+              shortDesc: firstLine,
+              fullDesc: cleanBody || `Versión ${rel.tag_name} publicada en GitHub Releases (${mainAsset.name}).`,
+              features: [
+                `Archivo oficial: ${mainAsset.name}`,
+                `Descargas registradas: ${mainAsset.download_count}`,
+                `Publicado: ${new Date(rel.published_at || rel.created_at).toLocaleDateString('es-ES')}`
+              ],
+              requirements: lowerName.endsWith('.apk') ? 'Android 8.0 o superior' : 'Compatible con navegadores y sistemas modernos',
+              changelog: cleanBody || `${rel.tag_name}: Publicación oficial en GitHub Releases.`
+            };
+          });
+      } catch (err) {
+        console.error('Error al cargar releases de GitHub:', err);
+        loadError = true;
+      } finally {
+        isLoadingReleases = false;
+        updateStats();
+        renderApps();
+      }
+    }
 
     function updateStats() {
       document.getElementById('statTotalApps').textContent = apps.length;
@@ -587,9 +649,15 @@
         grid.classList.add('hidden');
         emptyState.classList.remove('hidden');
 
-        if (apps.length === 0) {
+        if (isLoadingReleases) {
+          emptyTitle.textContent = 'Cargando aplicaciones desde GitHub...';
+          emptyDesc.textContent = 'Conectando con los releases oficiales de ZenticDrake-Apps.';
+        } else if (loadError) {
+          emptyTitle.textContent = 'No se pudieron cargar los releases';
+          emptyDesc.textContent = 'Verifica tu conexión a internet o intenta recargar la página en unos segundos.';
+        } else if (apps.length === 0) {
           emptyTitle.textContent = 'Próximamente nuevas aplicaciones';
-          emptyDesc.textContent = 'Aún no hay aplicaciones publicadas en el catálogo. Muy pronto estarán disponibles las primeras versiones oficiales desde GitHub.';
+          emptyDesc.textContent = 'Aún no hay archivos adjuntos publicados en GitHub Releases. Muy pronto estarán disponibles las primeras versiones.';
         } else {
           emptyTitle.textContent = 'No se encontraron aplicaciones';
           emptyDesc.textContent = 'Prueba con otro término de búsqueda o cambia el filtro de categoría.';
@@ -745,6 +813,17 @@
       const percent = document.getElementById('dlPercentText');
       const status = document.getElementById('dlStatusText');
       const icon = document.getElementById('dlIcon');
+      const directLink = document.getElementById('dlDirectLink');
+
+      const hasValidUrl = app.downloadUrl && /^https?:\/\//i.test(app.downloadUrl);
+
+      if (hasValidUrl) {
+        directLink.href = app.downloadUrl;
+        directLink.classList.remove('hidden');
+      } else {
+        directLink.href = '#';
+        directLink.classList.add('hidden');
+      }
 
       bar.style.width = '25%';
       percent.textContent = '25%';
@@ -766,10 +845,15 @@
           bar.style.width = '100%';
           percent.textContent = '100%';
 
-          if (app.downloadUrl && /^https?:\/\//i.test(app.downloadUrl)) {
+          if (hasValidUrl) {
             icon.className = 'fa-solid fa-circle-check text-emerald-400';
-            status.textContent = 'Redirigiendo a la descarga en GitHub...';
-            window.open(app.downloadUrl, '_blank', 'noopener,noreferrer');
+            status.textContent = 'Iniciando descarga desde GitHub...';
+            const tempAnchor = document.createElement('a');
+            tempAnchor.href = app.downloadUrl;
+            tempAnchor.rel = 'noopener noreferrer';
+            document.body.appendChild(tempAnchor);
+            tempAnchor.click();
+            tempAnchor.remove();
           } else {
             icon.className = 'fa-solid fa-circle-info text-amber-400';
             status.textContent = 'Enlace de descarga no disponible todavía.';
