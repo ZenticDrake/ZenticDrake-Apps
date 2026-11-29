@@ -524,6 +524,10 @@
   <script>
     const GITHUB_OWNER = 'ZenticDrake';
     const GITHUB_REPO = 'ZenticDrake-Apps';
+
+    // Respaldo opcional si la API de GitHub falla o no devuelve releases
+    const MANUAL_APPS = [];
+
     let apps = [];
     let isLoadingReleases = true;
     let loadError = false;
@@ -554,7 +558,7 @@
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
         const releases = await res.json();
-        apps = releases
+        const parsed = releases
           .filter(rel => !rel.draft && Array.isArray(rel.assets) && rel.assets.length > 0)
           .map(rel => {
             const apkAsset = rel.assets.find(a => a.name.toLowerCase().endsWith('.apk'));
@@ -602,9 +606,12 @@
               changelog: cleanBody || `${rel.tag_name}: Publicación oficial en GitHub Releases.`
             };
           });
+
+        apps = parsed.length > 0 ? parsed : [...MANUAL_APPS];
       } catch (err) {
         console.error('Error al cargar releases de GitHub:', err);
-        loadError = true;
+        apps = [...MANUAL_APPS];
+        loadError = apps.length === 0;
       } finally {
         isLoadingReleases = false;
         updateStats();
@@ -654,7 +661,7 @@
           emptyDesc.textContent = 'Conectando con los releases oficiales de ZenticDrake-Apps.';
         } else if (loadError) {
           emptyTitle.textContent = 'No se pudieron cargar los releases';
-          emptyDesc.textContent = 'Verifica tu conexión a internet o intenta recargar la página en unos segundos.';
+          emptyDesc.textContent = 'Verifica que el repositorio y el release existan en GitHub o revisa tu conexión.';
         } else if (apps.length === 0) {
           emptyTitle.textContent = 'Próximamente nuevas aplicaciones';
           emptyDesc.textContent = 'Aún no hay archivos adjuntos publicados en GitHub Releases. Muy pronto estarán disponibles las primeras versiones.';
